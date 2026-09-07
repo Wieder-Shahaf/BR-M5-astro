@@ -171,6 +171,85 @@ void Display::setRemoteMenuScreen(int t_delay, int t_shots, unsigned long t_inte
     m_displayBuffer.pushSprite(0, 0);
 }
 
+void Display::setRemoteShootingScreen(int t_shotsTaken,
+                                      int t_totalShots,
+                                      unsigned long t_interval,
+                                      unsigned long t_timeToNext,
+                                      int t_remainingDelay,
+                                      String t_status)
+{
+    if (m_lastRotation != 0)
+    {
+        M5.Lcd.setRotation(0);
+
+        m_displayBuffer.deleteSprite();
+        m_displayBuffer.createSprite(M5.Lcd.width(), M5.Lcd.height());
+
+        m_lastRotation = 0;
+        log_v("Rotated display");
+    }
+
+    m_displayBuffer.fillRect(0, 0, M5.Lcd.width(), M5.Lcd.height(),
+                             (m_negative ? TFT_BLACK : TFT_WHITE));
+
+    drawHeader(true);
+    drawFooter(true, t_status);
+
+    if (t_remainingDelay > 0) // still counting down before the first shot
+    {
+        setTextAttributes(m_fontText, 1, 1);
+        m_displayBuffer.drawString("Starting in", M5.Lcd.width() / 2, 70);
+
+        setTextAttributes(m_fontTitles24, 1, 1);
+        m_displayBuffer.drawNumber(t_remainingDelay, M5.Lcd.width() / 2, 115);
+
+        setTextAttributes(m_fontTextSmall, 1, 1);
+        m_displayBuffer.drawString(String(t_totalShots) + " shots",
+                                   M5.Lcd.width() / 2, 165);
+
+        m_displayBuffer.pushSprite(0, 0);
+        return;
+    }
+
+    // Progress counter: "137 / 300"
+    setTextAttributes(m_fontTitles18, 1, 1);
+    m_displayBuffer.drawString(String(t_shotsTaken) + " / " + String(t_totalShots),
+                               M5.Lcd.width() / 2, 62);
+
+    // Progress bar
+    const int32_t barX = 10;
+    const int32_t barY = 95;
+    const int32_t barW = M5.Lcd.width() - 20;
+    const int32_t barH = 10;
+
+    m_displayBuffer.drawRect(barX, barY, barW, barH,
+                             (m_negative ? TFT_WHITE : TFT_BLACK));
+
+    if (t_totalShots > 0 && t_shotsTaken > 0)
+    {
+        int32_t filled = (int32_t)((float)barW * t_shotsTaken / t_totalShots);
+        if (filled > barW)
+        {
+            filled = barW;
+        }
+        m_displayBuffer.fillRect(barX, barY, filled, barH,
+                                 (m_negative ? TFT_WHITE : TFT_BLACK));
+    }
+
+    setTextAttributes(m_fontTextSmall, 1, 0);
+
+    m_displayBuffer.drawString("Interval", 8, 120);
+    m_displayBuffer.drawString("Next", 8, 150);
+
+    m_displayBuffer.setTextDatum(2); // top right
+    m_displayBuffer.drawString(String(t_interval / 1000.0, 1) + "s",
+                               M5.Lcd.width() - 8, 120);
+    m_displayBuffer.drawString(String(t_timeToNext / 1000.0, 1) + "s",
+                               M5.Lcd.width() - 8, 150);
+
+    m_displayBuffer.pushSprite(0, 0);
+}
+
 void Display::setRemoteMenuSettings(int t_delay, int t_shots, unsigned long t_interval, RemoteSettingModes t_settingMode)
 {
     log_i("setting: %d", t_settingMode);

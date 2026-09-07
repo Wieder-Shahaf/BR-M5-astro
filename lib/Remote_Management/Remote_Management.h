@@ -31,14 +31,23 @@ public:
     int getShots();
     int getInterval();
 
+    // Progress reporting for the shooting screen
+    int getShotsTaken();
+    int getRemainingDelay();
+    unsigned long getTimeToNextTrigger();
+    bool isShooting();
+
 private:
     static constexpr unsigned int MIN_DELAY = 0;  // s
     static constexpr unsigned int MIN_SHOTS = 1;
     static constexpr unsigned long MIN_INTERVAL = 600;  // ms
 
     static constexpr unsigned int DELAY_INCREMENT = 1;  // s
-    static constexpr unsigned int SHOTS_INCREMENT = 1;
     static constexpr unsigned long INTERVAL_INCREMENT = 100;  // ms
+
+    // Shots are adjusted with a variable step so that large counts (e.g. 300)
+    // do not require hundreds of button presses.
+    static int shotsIncrementFor(int t_shots);
 
     RemotePreferences *m_pPreferences;
     bool m_startedCountdown;

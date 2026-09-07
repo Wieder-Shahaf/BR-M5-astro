@@ -87,20 +87,23 @@ void Remote::update()
                 {
                     log_d("Remaining shots: %d", m_remainingShots);
 
-                    m_timeNextTrigger = millis() + m_interval;
-
                     m_remainingShots--;
 
                     log_v("TRIGGER!");
                     m_pFuncTrigger();
-                }
-                else
-                {
-                    log_i("Stop shots logic");
 
-                    m_startedShots = false;
+                    if (m_remainingShots == 0) // last shot taken, finish now
+                    {
+                        log_i("Stop shots logic");
 
-                    m_pFuncFinished();
+                        m_startedShots = false;
+
+                        m_pFuncFinished();
+                    }
+                    else
+                    {
+                        m_timeNextTrigger = millis() + m_interval;
+                    }
                 }
             }
         }
@@ -128,19 +131,31 @@ void Remote::decDelay()
 
 void Remote::incShots()
 {
-    m_shots += SHOTS_INCREMENT;
+    m_shots += shotsIncrementFor(m_shots);
     m_pPreferences->setShots(m_shots);
 }
 
 void Remote::decShots()
 {
-    if (m_shots - SHOTS_INCREMENT < MIN_SHOTS)
+    // Mirror incShots() exactly: pick the step that lands back on the value
+    // an inc would have come from. Using the raw band step here would make
+    // a band boundary asymmetric (e.g. 995 -> 1005 -> 905).
+    int step = shotsIncrementFor(m_shots - 1);
+
+    int candidate = m_shots - step;
+    if (candidate >= static_cast<int>(MIN_SHOTS) &&
+        candidate + shotsIncrementFor(candidate) != m_shots)
+    {
+        step = shotsIncrementFor(candidate);
+    }
+
+    if (m_shots - step < static_cast<int>(MIN_SHOTS))
     {
         m_shots = MIN_SHOTS;
     }
     else
     {
-        m_shots -= SHOTS_INCREMENT;
+        m_shots -= step;
     }
     m_pPreferences->setShots(m_shots);
 }
@@ -206,6 +221,43 @@ int Remote::getInterval()
     return m_interval;
 }
 
+int Remote::getShotsTaken()
+{
+    if (m_remainingShots < 0) // not running
+    {
+        return 0;
+    }
+
+    return m_shots - m_remainingShots;
+}
+
+int Remote::getRemainingDelay()
+{
+    return m_remainingDelay;
+}
+
+unsigned long Remote::getTimeToNextTrigger()
+{
+    if (!m_startedShots || m_shots == 1)
+    {
+        return 0;
+    }
+
+    unsigned long now = millis();
+
+    if (now >= m_timeNextTrigger)
+    {
+        return 0;
+    }
+
+    return m_timeNextTrigger - now;
+}
+
+bool Remote::isShooting()
+{
+    return m_startedShots;
+}
+
 /* --------------------------------- Private methods ---------------------------------*/
 
 void Remote::launch()
@@ -232,4 +284,21 @@ void Remote::startTrigger()
 
     log_i("START SHOTS");
     m_startedShots = true;
+}
+
+int Remote::shotsIncrementFor(int t_shots)
+{
+    if (t_shots < 20)
+    {
+        return 1;
+    }
+    if (t_shots < 100)
+    {
+        return 5;
+    }
+    if (t_shots < 1000)
+    {
+        return 10;
+    }
+    return 100;
 }

@@ -34,6 +34,10 @@ Remote *m_pRemote;
 Led m_led;
 bool m_checkButtonState = true;
 
+// Set by the battery Ticker, consumed by the main loop.
+volatile bool m_batteryRefreshPending = false;
+void handleBatteryRefresh();
+
 uint32_t m_sleepCount;
 uint32_t m_sleepDuration = 1000 * 60;
 bool m_disconnecting = false;
@@ -124,12 +128,32 @@ void trigger()
     canonBle.trigger();
 }
 
+// Throttle the shooting screen refresh so we do not redraw every 20ms loop.
+unsigned long m_nextShootingRefresh = 0;
+const uint32_t SHOOTING_REFRESH_MS = 200;
+
+void setRemoteShootingDisplay(String t_status)
+{
+    M5_display.setRemoteShootingScreen(m_pRemote->getShotsTaken(),
+                                       m_pRemote->getShots(),
+                                       m_pRemote->getInterval(),
+                                       m_pRemote->getTimeToNextTrigger(),
+                                       m_pRemote->getRemainingDelay(),
+                                       t_status);
+}
+
 void remoteFinished()
 {
-    M5_display.setRemoteMenuScreen(m_pRemote->getDelay(),
-                                   m_pRemote->getShots(),
-                                   m_pRemote->getInterval(),
-                                   "Ready");
+    // Show the final count instead of dropping straight back to the menu,
+    // so the last frame confirms the full sequence was sent.
+    M5_display.setRemoteShootingScreen(m_pRemote->getShots(),
+                                       m_pRemote->getShots(),
+                                       m_pRemote->getInterval(),
+                                       0,
+                                       0,
+                                       "Complete");
+
+    m_nextShootingRefresh = 0;
 }
 
 void loop()
@@ -137,6 +161,8 @@ void loop()
     // Update buttons state
     M5.update();
     m_led.update();
+
+    handleBatteryRefresh();
 
     bool btnAPressDebounced = false;
     bool btnBPressDebounced = false;
@@ -427,15 +453,21 @@ void loop()
             // update remote shooting
             m_pRemote->update();
 
+            // Live progress while a sequence is running
+            if ((m_pRemote->isShooting() || m_pRemote->isStarted()) &&
+                millis() > m_nextShootingRefresh)
+            {
+                m_nextShootingRefresh = millis() + SHOOTING_REFRESH_MS;
+                setRemoteShootingDisplay("Shooting");
+            }
+
             if (btnAPressDebounced)
             {
                 if (m_pRemote->startOnOFF())
                 {
                     log_v("Start remote");
-                    M5_display.setRemoteMenuScreen(m_pRemote->getDelay(),
-                                                   m_pRemote->getShots(),
-                                                   m_pRemote->getInterval(),
-                                                   "Shooting");
+                    m_nextShootingRefresh = millis() + SHOOTING_REFRESH_MS;
+                    setRemoteShootingDisplay("Shooting");
                 }
                 else
                 {
@@ -559,31 +591,93 @@ void loop()
     delay(20);
 }
 
+// LiPo discharge curve: voltage (V) -> state of charge (%).
+// Li-ion cells are non-linear, so interpolate between measured points
+// instead of assuming a straight line from 3.27V to 4.20V.
+struct BatteryCurvePoint
+{
+    float voltage;
+    int8_t percent;
+};
+
+static constexpr BatteryCurvePoint BATTERY_CURVE[] = {
+    {4.20f, 100}, {4.15f, 95}, {4.10f, 90}, {4.05f, 80}, {4.00f, 70},
+    {3.95f, 60},  {3.90f, 50}, {3.85f, 40}, {3.80f, 30}, {3.75f, 20},
+    {3.70f, 10},  {3.60f, 5},  {3.30f, 0}};
+
+static constexpr size_t BATTERY_CURVE_SIZE =
+    sizeof(BATTERY_CURVE) / sizeof(BATTERY_CURVE[0]);
+
 int8_t getBatteryLevel(void)
 {
-    // double bat_charge_p = 100 * ((M5.Axp.GetBatVoltage() - 3.0) / 1.16); // 1.07, 1.1, 1.2...  may need more tuning
-    double bat_charge_p = ((M5.Axp.GetBatVoltage() - 3.27) / (4.2 - 3.27)) * 100;
+    float voltage = M5.Axp.GetBatVoltage();
 
-    log_v("Batt level: %.3f", bat_charge_p);
+    log_v("Batt voltage: %.3f", voltage);
 
-    if (bat_charge_p > 100)
+    if (voltage >= BATTERY_CURVE[0].voltage)
     {
-        bat_charge_p = 100;
-    }
-    else if (bat_charge_p < 0)
-    {
-        bat_charge_p = 0;
+        return 100;
     }
 
-    return (int8_t)round(bat_charge_p);
+    for (size_t i = 1; i < BATTERY_CURVE_SIZE; i++)
+    {
+        if (voltage >= BATTERY_CURVE[i].voltage)
+        {
+            // Linear interpolation between the two surrounding curve points
+            const BatteryCurvePoint &upper = BATTERY_CURVE[i - 1];
+            const BatteryCurvePoint &lower = BATTERY_CURVE[i];
+
+            float span = upper.voltage - lower.voltage;
+            float ratio = (voltage - lower.voltage) / span;
+
+            float percent = lower.percent + ratio * (upper.percent - lower.percent);
+
+            log_v("Batt level: %.1f%%", percent);
+
+            return (int8_t)round(percent);
+        }
+    }
+
+    return 0;
 }
 
+// AXP192 register 0x01 bit 6 is the charging indicator.
+// M5.Axp.GetBatState() cannot be used here: it does "Read8bit(0x01) | 0x20",
+// a bitwise OR that is always non-zero, so it always reports true.
+bool isCharging(void)
+{
+    return (M5.Axp.Read8bit(0x01) & 0x40) != 0;
+}
+
+// Runs from a Ticker (timer task), NOT the main loop. Drawing here would race
+// the main loop on the shared sprite buffer, so only raise a flag and let the
+// main loop do the redraw.
 void setBatteryLevel()
 {
-    M5_display.setBatteryInfos(getBatteryLevel(), M5.Axp.GetBatState());
+    m_batteryRefreshPending = true;
+}
+
+// Called from the main loop only.
+void handleBatteryRefresh()
+{
+    if (!m_batteryRefreshPending)
+    {
+        return;
+    }
+    m_batteryRefreshPending = false;
+
+    M5_display.setBatteryInfos(getBatteryLevel(), isCharging());
+
     switch (m_currentPage)
     {
     case MAIN_MODES:
+        // Don't clobber the live shooting screen; its own refresh will
+        // pick up the new battery reading on the next tick.
+        if (currentMainProgram == MainPrograms::REMOTE &&
+            (m_pRemote->isShooting() || m_pRemote->isStarted()))
+        {
+            break;
+        }
         set_current_program_display();
         break;
 

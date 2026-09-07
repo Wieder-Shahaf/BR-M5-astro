@@ -24,6 +24,13 @@ public:
                              unsigned long t_interval,
                              String t_status);
 
+    void setRemoteShootingScreen(int t_shotsTaken,
+                                int t_totalShots,
+                                unsigned long t_interval,
+                                unsigned long t_timeToNext,
+                                int t_remainingDelay,
+                                String t_status);
+
     void setRemoteMenuSettings(int t_delay,
                                int t_shots,
                                unsigned long t_interval,
