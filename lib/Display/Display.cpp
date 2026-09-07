@@ -108,11 +108,18 @@ void Display::setTimelapseMenuScreen(int t_delay, String t_status)
     drawHeader(false);
     drawFooter(false, t_status);
 
-    setTextAttributes(m_fontText, 1, 0);
+    // 12pt label (29px) then an 18pt value (42px). The value used to be 24pt
+    // at y=60, which spans to y=116 and ran into the footer rule at y=107.
+    setTextAttributes(m_fontTextSmall, 1, 1); // top centre
+    m_displayBuffer.drawString("Interval (secs)", M5.Lcd.width() / 2, 32);
 
-    m_displayBuffer.drawString("Interval (secs):", 30, 35);
-    m_displayBuffer.setFreeFont(m_fontTitles24);
-    m_displayBuffer.drawFloat(static_cast<float>(t_delay) / 1000.0, 1, 30, 60);
+    setTextAttributes(m_fontTitles18, 1, 1);
+    m_displayBuffer.drawFloat(static_cast<float>(t_delay) / 1000.0, 1,
+                              M5.Lcd.width() / 2, 54);
+
+    // Timelapse has no other visible way out, so spell it out.
+    setTextAttributes(m_fontTextSmall, 1, 1);
+    m_displayBuffer.drawString("B x2 = mode", M5.Lcd.width() / 2, 88);
 
     m_displayBuffer.pushSprite(0, 0);
 }

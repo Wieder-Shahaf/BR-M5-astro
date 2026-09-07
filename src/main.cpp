@@ -52,6 +52,13 @@ MainPrograms currentMainProgram;
 
 const uint32_t BTN_DEBOUNCE_MS = 100;
 
+// How long to wait for a second click before treating the first as a single
+// press. This has to be longer than BTN_DEBOUNCE_MS: previously the single
+// press was emitted after only BTN_DEBOUNCE_MS, which also cleared the
+// "waiting for a second click" flag, so a double click had to land inside
+// 100ms to register at all. A comfortable double click is 150-400ms.
+const uint32_t BTN_DOUBLE_CLICK_MS = 400;
+
 enum Pages
 {
     MAIN_MODES,
@@ -243,8 +250,10 @@ void loop()
         }
     }
 
-    // btn A debounce
-    if (m_btnADebounceStart && millis() - M5.BtnA.lastChange() > BTN_DEBOUNCE_MS && m_checkButtonState)
+    // btn A: emit the single press only once the double-click window has
+    // passed without a second click arriving.
+    if (m_btnADebounceStart && m_checkButtonState &&
+        millis() - M5.BtnA.lastChange() > BTN_DOUBLE_CLICK_MS)
     {
         btnAPressDebounced = true;
         m_btnADebounceStart = false;
@@ -268,8 +277,9 @@ void loop()
         }
     }
 
-    // btn B debounce
-    if (m_btnBDebounceStart && millis() - M5.BtnB.lastChange() > BTN_DEBOUNCE_MS && m_checkButtonState)
+    // btn B: same as A, wait out the double-click window first.
+    if (m_btnBDebounceStart && m_checkButtonState &&
+        millis() - M5.BtnB.lastChange() > BTN_DOUBLE_CLICK_MS)
     {
         btnBPressDebounced = true;
         m_btnBDebounceStart = false;
