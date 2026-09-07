@@ -159,9 +159,11 @@ void Display::setRemoteShootingScreen(int t_shotsTaken,
                                       int t_remainingDelay,
                                       String t_status)
 {
-    // Landscape (240x135). The shooting screen is the one you read from a
-    // distance in the dark, so it gets the wide orientation: the counter and
-    // progress bar have 240px to work with instead of 135.
+    // Landscape (240x135). Vertical positions are derived from the real
+    // FreeSerif line heights (yAdvance): 9pt = 22px, 12pt = 29px,
+    // 18pt = 42px, 24pt = 56px. Earlier values were guessed from browser
+    // metrics and were far too tight, so the counter overlapped the bar and
+    // the bottom row ran off the panel.
     if (m_lastRotation != 1)
     {
         M5.Lcd.setRotation(1);
@@ -180,38 +182,32 @@ void Display::setRemoteShootingScreen(int t_shotsTaken,
 
     const uint32_t fg = (m_negative ? TFT_WHITE : TFT_BLACK);
 
-    // Header: battery on the right, status on the left, one rule beneath.
-    m_displayBuffer.drawLine(0, 22, w, 22, fg);
-
-    setTextAttributes(m_fontTextSmall, 1, 0);
-    m_displayBuffer.drawString(t_status, 6, 3);
-
-    drawBatteryText();
-    drawBatteryIcon();
+    drawWideHeader(t_status);
 
     if (t_remainingDelay > 0) // still counting down before the first shot
     {
-        setTextAttributes(m_fontText, 1, 1);
-        m_displayBuffer.drawString("Starting in", w / 2, 48);
+        // "Starting in" (12pt, 29px) / number (18pt, 42px) / "N shots" (9pt)
+        setTextAttributes(m_fontText, 1, 1); // top centre
+        m_displayBuffer.drawString("Starting in", w / 2, 30);
 
-        setTextAttributes(m_fontTitles24, 1, 1);
-        m_displayBuffer.drawNumber(t_remainingDelay, w / 2, 88);
+        setTextAttributes(m_fontTitles18, 1, 1);
+        m_displayBuffer.drawNumber(t_remainingDelay, w / 2, 62);
 
         setTextAttributes(m_fontTextSmall, 1, 1);
-        m_displayBuffer.drawString(String(t_totalShots) + " shots", w / 2, 120);
+        m_displayBuffer.drawString(String(t_totalShots) + " shots", w / 2, 107);
 
         m_displayBuffer.pushSprite(0, 0);
         return;
     }
 
-    // Progress counter: "137 / 300", the thing you read from across the field.
-    setTextAttributes(m_fontTitles24, 1, 1);
+    // Counter (18pt, 42px tall) sitting clear of the bar below it
+    setTextAttributes(m_fontTitles18, 1, 1); // top centre
     m_displayBuffer.drawString(String(t_shotsTaken) + " / " + String(t_totalShots),
-                               w / 2, 55);
+                               w / 2, 26);
 
     // Progress bar
     const int32_t barX = 12;
-    const int32_t barY = 84;
+    const int32_t barY = 72;
     const int32_t barW = w - 24;
     const int32_t barH = 9;
 
@@ -227,28 +223,28 @@ void Display::setRemoteShootingScreen(int t_shotsTaken,
         m_displayBuffer.fillRect(barX, barY, filled, barH, fg);
     }
 
-    // Bottom row: interval, next shot, remaining. Three columns across the
-    // width rather than stacked rows, which portrait forced.
+    // Bottom row: label above value, three columns. 9pt lines are 22px, so
+    // the label sits at 88 and the value at 108, leaving a 5px margin.
     int remaining = t_totalShots - t_shotsTaken;
     if (remaining < 0)
     {
         remaining = 0;
     }
 
-    const int32_t labelY = 104;
-    const int32_t valueY = 118;
+    const int32_t labelY = 86;
+    const int32_t valueY = 109;
 
-    setTextAttributes(m_fontTextSmall, 1, 0);
-    m_displayBuffer.drawString("Interval", 8, labelY);
-    m_displayBuffer.drawString(String(t_interval / 1000.0, 1) + "s", 8, valueY);
+    setTextAttributes(m_fontTextSmall, 1, 0); // top left
+    m_displayBuffer.drawString("Interval", 10, labelY);
+    m_displayBuffer.drawString(String(t_interval / 1000.0, 1) + "s", 10, valueY);
 
     m_displayBuffer.setTextDatum(1); // top centre
     m_displayBuffer.drawString("Next", w / 2, labelY);
     m_displayBuffer.drawString(String(t_timeToNext / 1000.0, 1) + "s", w / 2, valueY);
 
     m_displayBuffer.setTextDatum(2); // top right
-    m_displayBuffer.drawString("Left", w - 8, labelY);
-    m_displayBuffer.drawString(String(remaining), w - 8, valueY);
+    m_displayBuffer.drawString("Left", w - 10, labelY);
+    m_displayBuffer.drawString(String(remaining), w - 10, valueY);
 
     m_displayBuffer.pushSprite(0, 0);
 }
@@ -302,11 +298,12 @@ void Display::setRemoteMenuSettings(int t_delay, int t_shots, unsigned long t_in
     }
 
     const uint32_t fg = (m_negative ? TFT_WHITE : TFT_BLACK);
-    m_displayBuffer.fillRect(markerX - 28, 104, 56, 2, fg);
+    m_displayBuffer.fillRect(markerX - 28, 99, 56, 2, fg);
 
-    // Up/down hints, so it is obvious which button does what
+    // Up/down hints, so it is obvious which button does what. 9pt is 22px
+    // tall, so y=106 ends at 128 and clears the bottom of the panel.
     setTextAttributes(m_fontTextSmall, 1, 1);
-    m_displayBuffer.drawString("- A            B +", w / 2, 114);
+    m_displayBuffer.drawString("- A            B +", w / 2, 106);
 
     m_displayBuffer.pushSprite(0, 0);
 }
@@ -338,9 +335,10 @@ void Display::setPreferencesScreen(PreferenceModes t_mode, bool t_led, bool t_bu
 
     // Checkboxes on the right, aligned with the rows drawn by drawWideList()
     const uint32_t fg = (m_negative ? TFT_WHITE : TFT_BLACK);
+    // Must match drawWideList()'s firstY/stepY or the boxes drift off the rows.
     const int32_t boxX = w - 34;
-    const int32_t firstY = 38;
-    const int32_t stepY = 30;
+    const int32_t firstY = 30;
+    const int32_t stepY = 32;
 
     const bool states[] = {m_negative, t_led, t_buzzer};
 
@@ -348,11 +346,11 @@ void Display::setPreferencesScreen(PreferenceModes t_mode, bool t_led, bool t_bu
     {
         int32_t y = firstY + (i * stepY);
 
-        m_displayBuffer.drawRect(boxX, y + 1, 14, 14, fg);
+        m_displayBuffer.drawRect(boxX, y + 6, 14, 14, fg);
 
         if (states[i])
         {
-            m_displayBuffer.fillRect(boxX + 3, y + 4, 8, 8, fg);
+            m_displayBuffer.fillRect(boxX + 3, y + 9, 8, 8, fg);
         }
     }
 
@@ -435,12 +433,15 @@ void Display::drawWideHeader(String t_status)
 
 void Display::drawWideField(String t_label, String t_value, int32_t t_centreX)
 {
+    // 9pt label (22px) above an 18pt value (42px): 32 + 22 = 54 for the label
+    // row, value from 54 to 96. Leaves room below for the Settings underline
+    // and button hints without overlapping.
     setTextAttributes(m_fontTextSmall, 1, 1); // top centre
 
-    m_displayBuffer.drawString(t_label, t_centreX, 38);
+    m_displayBuffer.drawString(t_label, t_centreX, 32);
 
     setTextAttributes(m_fontTitles18, 1, 1);
-    m_displayBuffer.drawString(t_value, t_centreX, 58);
+    m_displayBuffer.drawString(t_value, t_centreX, 54);
 }
 
 void Display::drawWideList(const char *const t_items[], int t_count, int t_selected)
@@ -450,8 +451,10 @@ void Display::drawWideList(const char *const t_items[], int t_count, int t_selec
 
     // Rows down the left, marker in the gutter. 135px of height fits three
     // comfortably at this spacing.
-    const int32_t firstY = 38;
-    const int32_t stepY = 30;
+    // 12pt rows are 29px tall, so a 30px step overlapped. 32px step from
+    // y=30 gives rows at 30/62/94, the last ending at 123.
+    const int32_t firstY = 30;
+    const int32_t stepY = 32;
 
     setTextAttributes(m_fontText, 1, 0);
 
