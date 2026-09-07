@@ -2,6 +2,63 @@
 
 # BR-M5: An open-source Bluetooth Remote for Canon cameras
 
+> ### About this fork
+>
+> An astrophotography-focused fork of [combatistor/BR-M5-custom](https://github.com/combatistor/BR-M5-custom),
+> itself a fork of [ArthurFDLR/BR-M5](https://github.com/ArthurFDLR/BR-M5).
+> Developed and tested against a Canon EOS M50 Mark I.
+>
+> **The Canon BLE layer (`lib/CanonBLERemote/`) is unmodified** — that part was
+> already working and is the hardest piece to get right.
+>
+> #### What's different
+>
+> * **Finite sequences that stop exactly.** Set a shot count and the remote sends
+>   precisely that many shutter commands, then finishes immediately rather than
+>   waiting out one more interval.
+> * **Shot progress display.** `137 / 300` with a progress bar, the interval, time
+>   to the next frame and how many are left.
+> * **Click acceleration** on shots, interval and delay. An isolated click still
+>   steps by one, so exact values stay reachable; a rapid cadence multiplies the
+>   step. Reaching 300 shots takes ~21 clicks instead of 299, and a 22 s interval
+>   ~18 clicks instead of 214.
+> * **Working battery percentage**, interpolated from a LiPo discharge curve with
+>   smoothing, and charging detection that actually reflects the charge state.
+> * **Landscape throughout.** Every screen is 240×135, so the device is read
+>   sideways from setup to the last frame and never rotates mid-session.
+>
+> #### Bugs fixed along the way
+>
+> * `M5.Axp.GetBatState()` is implemented upstream as `Read8bit(0x01) | 0x20` — a
+>   bitwise OR that is always non-zero, so the charging icon was always on.
+> * Double-click was impossible to trigger: the single press fired after 100 ms
+>   and closed the double-click window with it, so the second click had to land
+>   inside 100 ms.
+> * Auto-sleep exempted only Timelapse mode, so a Remote sequence was disconnected
+>   from the camera 60 s in — fatal for an unattended run.
+> * `startNow()` left the state machine inconsistent, either firing a second
+>   unwanted shot or hanging in a shooting state that never completed.
+> * `case TIMELAPSE` fell through into the Preferences handler, so buttons in
+>   Timelapse mode silently toggled preferences.
+> * The buzzer preference was saved from the LED variable and reverted on reboot.
+> * Screen positions were laid out against the wrong font metrics, so text
+>   overlapped and ran off the panel.
+>
+> #### Building
+>
+> ```sh
+> pio run -e M5StickCPlus -t upload        # normal firmware
+> pio run -e M5StickCPlus-demo -t upload   # UI demo: no Bluetooth, takes no photos
+> ```
+>
+> The demo environment skips BLE entirely so the interface can be reviewed without
+> a camera attached. It cannot take photographs.
+>
+> Original documentation follows.
+
+---
+
+
 This Bluetooth remote aims to replicate Canon's BR-E1 behavior while adding key features like fully programable time-lapses that most Canon cameras lack!
 
 Besides I added a custom remote where you can change the timer, the number of shots taken and the interval between each shot. This feature is implemented in lower end cameras (as custom remote) but absent from the higher ends cameras (like R5, R6).
