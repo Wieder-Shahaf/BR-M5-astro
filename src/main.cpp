@@ -638,6 +638,11 @@ void loop()
                 }
                 break;
             }
+            // The break above is inside the btnAPressDebounced block, so
+            // without this one TIMELAPSE fell through into PREFERENCES: a B
+            // click in Timelapse mode also advanced the hidden preferences
+            // marker, and an A press could toggle a preference.
+            break;
 
         case MainPrograms::PREFERENCES:
             // Double click btn B, go to mode settings
