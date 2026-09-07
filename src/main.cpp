@@ -131,7 +131,12 @@ void beep(int duration)
 
 void trigger()
 {
+#ifdef DEMO_MODE
+    // Demo builds never talk to the camera.
+    log_i("[DEMO] trigger()");
+#else
     canonBle.trigger();
+#endif
 }
 
 // Shooting screen redraw control. We refresh the "time to next shot" on a
@@ -286,9 +291,15 @@ void loop()
         m_sleepCount = millis() + m_sleepDuration;
     }
 
+#ifdef DEMO_MODE
+    const bool bleConnected = true; // demo build: pretend the camera is there
+#else
+    const bool bleConnected = canonBle.isConnected();
+#endif
+
     if (currentMainProgram != MainPrograms::TIMELAPSE &&
         !remoteSequenceActive &&
-        canonBle.isConnected() && (long)(millis() - m_sleepCount) > 0 && !m_disconnecting) // going to sleep mode to release camera and remote
+        bleConnected && (long)(millis() - m_sleepCount) > 0 && !m_disconnecting) // going to sleep mode to release camera and remote
     {
         log_v("Going to sleep, disconnecting camera...");
         m_disconnecting = true;
@@ -296,7 +307,7 @@ void loop()
         canonBle.disconnect();
     }
 
-    if (!canonBle.isConnected() && (m_currentPage != DISCONNECTING &&
+    if (!bleConnected && (m_currentPage != DISCONNECTING &&
                                     m_currentPage != WAITING &&
                                     m_currentPage != RECONNECTING &&
                                     currentMainProgram != MainPrograms::PREFERENCES)) // camera disconnected
@@ -660,7 +671,10 @@ void loop()
                     break;
                 case PreferenceModes::BUZZER:
                     m_deviceBeep = !m_deviceBeep;
-                    m_pRemotePrefs->setDeviceBuzzer(m_deviceLed);
+                    // Was setDeviceBuzzer(m_deviceLed): the buzzer preference
+                    // was saved from the LED value, so the buzzer setting
+                    // reverted to the LED's state on the next reboot.
+                    m_pRemotePrefs->setDeviceBuzzer(m_deviceBeep);
                     break;
                 }
 
@@ -879,6 +893,21 @@ void setup()
     M5_display.setInitScreen(do_pair);
 
     // M5.Beep.setVolume(1);
+
+#ifdef DEMO_MODE
+    // UI demo build: skip BLE entirely so the interface can be reviewed
+    // without a camera present. Never enabled in a normal build.
+    log_w("[DEMO] BLE skipped, running UI demo mode");
+
+    M5_display.setAddress("DEMO:UI:PREVIEW");
+    set_current_program_display();
+
+    m_nextBatteryRefresh = millis();
+    handleBatteryRefresh();
+
+    m_sleepCount = millis() + m_sleepDuration;
+    return;
+#endif
 
     canonBle.init();
 
