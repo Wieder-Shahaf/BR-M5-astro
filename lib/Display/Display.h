@@ -39,6 +39,12 @@ public:
     void setPreferencesScreen(PreferenceModes t_mode, bool t_led, bool t_buzzer);
 
     void drawHeader(bool t_vertical);
+
+    // Landscape (240x135) helpers: a header carrying the status and battery,
+    // and a labelled value column centred on a given x.
+    void drawWideHeader(String t_status);
+    void drawWideField(String t_label, String t_value, int32_t t_centreX);
+    void drawWideList(const char *const t_items[], int t_count, int t_selected);
     void drawFooter(bool t_vertical, String t_status);
 
     void drawDelay(int delay);

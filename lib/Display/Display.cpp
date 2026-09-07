@@ -63,52 +63,26 @@ void Display::setInitScreen(int t_state)
 
 void Display::setSettingsModeScreen(MainPrograms t_mode)
 {
-    if (m_lastRotation != 0) // have to rotate the display
+    if (m_lastRotation != 1) // have to rotate the display
     {
-        M5.Lcd.setRotation(0);
+        M5.Lcd.setRotation(1);
 
         m_displayBuffer.deleteSprite();
         m_displayBuffer.createSprite(M5.Lcd.width(), M5.Lcd.height());
 
-        m_lastRotation = 0;
+        m_lastRotation = 1;
         log_v("Rotated display");
     }
 
-    m_displayBuffer.fillRect(0, 0, M5.Lcd.width(), M5.Lcd.height(),
-                             (m_negative ? TFT_BLACK : TFT_WHITE));
+    const int32_t w = M5.Lcd.width();
+    const int32_t h = M5.Lcd.height();
 
-    drawHeader(true);
-    drawFooter(true, "mode");
+    m_displayBuffer.fillRect(0, 0, w, h, (m_negative ? TFT_BLACK : TFT_WHITE));
 
-    setTextAttributes(m_fontText, 1, 0);
+    drawWideHeader("Mode");
 
-    m_displayBuffer.drawString("Remote", 15, 60);
-    m_displayBuffer.drawString("Timelapse", 15, 110);
-    m_displayBuffer.drawString("Preferences", 15, 160);
-
-    switch (t_mode)
-    {
-    case MainPrograms::REMOTE:
-        m_displayBuffer.fillTriangle(0, 60,
-                                     8, 68,
-                                     0, 76,
-                                     (m_negative ? TFT_WHITE : TFT_BLACK));
-        break;
-
-    case MainPrograms::TIMELAPSE:
-        m_displayBuffer.fillTriangle(0, 110,
-                                     8, 118,
-                                     0, 126,
-                                     (m_negative ? TFT_WHITE : TFT_BLACK));
-        break;
-
-    case MainPrograms::PREFERENCES:
-        m_displayBuffer.fillTriangle(0, 160,
-                                     8, 168,
-                                     0, 176,
-                                     (m_negative ? TFT_WHITE : TFT_BLACK));
-        break;
-    }
+    static const char *const items[] = {"Remote", "Timelapse", "Preferences"};
+    drawWideList(items, 3, static_cast<int>(toUint8(t_mode)));
 
     m_displayBuffer.pushSprite(0, 0);
 }
@@ -147,26 +121,33 @@ void Display::setRemoteMenuScreen(int t_delay, int t_shots, unsigned long t_inte
 {
     log_i("remote screen");
 
-    if (m_lastRotation != 0)
+    if (m_lastRotation != 1)
     {
-        M5.Lcd.setRotation(0);
+        M5.Lcd.setRotation(1);
 
         m_displayBuffer.deleteSprite();
         m_displayBuffer.createSprite(M5.Lcd.width(), M5.Lcd.height());
 
-        m_lastRotation = 0;
+        m_lastRotation = 1;
         log_v("Rotated display");
     }
 
-    m_displayBuffer.fillRect(0, 0, M5.Lcd.width(), M5.Lcd.height(),
-                             (m_negative ? TFT_BLACK : TFT_WHITE));
+    const int32_t w = M5.Lcd.width();
+    const int32_t h = M5.Lcd.height();
 
-    drawHeader(true);
-    drawFooter(true, t_status);
+    m_displayBuffer.fillRect(0, 0, w, h, (m_negative ? TFT_BLACK : TFT_WHITE));
 
-    drawDelay(t_delay);
-    drawShots(t_shots);
-    drawInterval(t_shots, t_interval);
+    drawWideHeader(t_status);
+
+    // Three settings side by side. Portrait stacked these vertically, which
+    // does not fit in 135px of height.
+    drawWideField("Delay", String(t_delay), w / 6);
+    drawWideField("Shots", String(t_shots), w / 2);
+
+    String intervalText = (t_shots == 1)
+                              ? String("-")
+                              : String(t_interval / 1000.0, 1);
+    drawWideField("Interval", intervalText, (w * 5) / 6);
 
     m_displayBuffer.pushSprite(0, 0);
 }
@@ -276,37 +257,56 @@ void Display::setRemoteMenuSettings(int t_delay, int t_shots, unsigned long t_in
 {
     log_i("setting: %d", t_settingMode);
 
-    if (m_lastRotation != 0)
+    if (m_lastRotation != 1)
     {
-        M5.Lcd.setRotation(0);
+        M5.Lcd.setRotation(1);
 
         m_displayBuffer.deleteSprite();
         m_displayBuffer.createSprite(M5.Lcd.width(), M5.Lcd.height());
 
-        m_lastRotation = 0;
+        m_lastRotation = 1;
         log_v("Rotated display");
     }
 
-    m_displayBuffer.fillRect(0, 0, M5.Lcd.width(), M5.Lcd.height(),
-                             (m_negative ? TFT_BLACK : TFT_WHITE));
+    const int32_t w = M5.Lcd.width();
+    const int32_t h = M5.Lcd.height();
 
-    drawHeader(true);
-    drawFooter(true, "Settings");
+    m_displayBuffer.fillRect(0, 0, w, h, (m_negative ? TFT_BLACK : TFT_WHITE));
 
+    drawWideHeader("Settings");
+
+    // All three values stay visible so you can see the whole configuration
+    // while editing one of them; the active field is underlined.
+    String intervalText = (t_shots == 1)
+                              ? String("-")
+                              : String(t_interval / 1000.0, 1);
+
+    drawWideField("Delay", String(t_delay), w / 6);
+    drawWideField("Shots", String(t_shots), w / 2);
+    drawWideField("Interval", intervalText, (w * 5) / 6);
+
+    int32_t markerX = w / 2;
     switch (t_settingMode)
     {
     case RemoteSettingModes::DELAY:
-        drawDelay(t_delay);
+        markerX = w / 6;
         break;
 
     case RemoteSettingModes::SHOTS:
-        drawShots(t_shots);
+        markerX = w / 2;
         break;
 
     case RemoteSettingModes::INTERVAL:
-        drawInterval(t_shots, t_interval);
+        markerX = (w * 5) / 6;
         break;
     }
+
+    const uint32_t fg = (m_negative ? TFT_WHITE : TFT_BLACK);
+    m_displayBuffer.fillRect(markerX - 28, 104, 56, 2, fg);
+
+    // Up/down hints, so it is obvious which button does what
+    setTextAttributes(m_fontTextSmall, 1, 1);
+    m_displayBuffer.drawString("- A            B +", w / 2, 114);
 
     m_displayBuffer.pushSprite(0, 0);
 }
@@ -315,78 +315,45 @@ void Display::setPreferencesScreen(PreferenceModes t_mode, bool t_led, bool t_bu
 {
     log_i("preferences screen");
 
-    if (m_lastRotation != 0)
+    if (m_lastRotation != 1)
     {
-        M5.Lcd.setRotation(0);
+        M5.Lcd.setRotation(1);
 
         m_displayBuffer.deleteSprite();
         m_displayBuffer.createSprite(M5.Lcd.width(), M5.Lcd.height());
 
-        m_lastRotation = 0;
+        m_lastRotation = 1;
         log_v("Rotated display");
     }
 
-    m_displayBuffer.fillRect(0, 0, M5.Lcd.width(), M5.Lcd.height(),
-                             (m_negative ? TFT_BLACK : TFT_WHITE));
+    const int32_t w = M5.Lcd.width();
+    const int32_t h = M5.Lcd.height();
 
-    drawHeader(true);
+    m_displayBuffer.fillRect(0, 0, w, h, (m_negative ? TFT_BLACK : TFT_WHITE));
 
-    setTextAttributes(m_fontText, 1, 0);
+    drawWideHeader("Preferences");
 
-    m_displayBuffer.drawString("Display", 15, 60);
-    m_displayBuffer.drawString("LED", 15, 110);
-    m_displayBuffer.drawString("Buzzer", 15, 160);
+    static const char *const items[] = {"Display", "LED", "Buzzer"};
+    drawWideList(items, 3, static_cast<int>(toUint8(t_mode)));
 
-    m_displayBuffer.drawRect(M5.Lcd.width() - 25, 64, 14, 15,
-                             (m_negative ? TFT_WHITE : TFT_BLACK));
-    m_displayBuffer.drawRect(M5.Lcd.width() - 25, 113, 14, 15,
-                             (m_negative ? TFT_WHITE : TFT_BLACK));
-    m_displayBuffer.drawRect(M5.Lcd.width() - 25, 163, 14, 15,
-                             (m_negative ? TFT_WHITE : TFT_BLACK));
+    // Checkboxes on the right, aligned with the rows drawn by drawWideList()
+    const uint32_t fg = (m_negative ? TFT_WHITE : TFT_BLACK);
+    const int32_t boxX = w - 34;
+    const int32_t firstY = 38;
+    const int32_t stepY = 30;
 
-    if (m_negative)
+    const bool states[] = {m_negative, t_led, t_buzzer};
+
+    for (int i = 0; i < 3; i++)
     {
-        m_displayBuffer.fillRect(M5.Lcd.width() - 25, 64, 14, 15,
-                                 (m_negative ? TFT_WHITE : TFT_BLACK));
-    }
+        int32_t y = firstY + (i * stepY);
 
-    if (t_led)
-    {
-        m_displayBuffer.fillRect(M5.Lcd.width() - 25, 113, 14, 15,
-                                 (m_negative ? TFT_WHITE : TFT_BLACK));
-    }
+        m_displayBuffer.drawRect(boxX, y + 1, 14, 14, fg);
 
-    if (t_buzzer)
-    {
-        m_displayBuffer.fillRect(M5.Lcd.width() - 25, 163, 14, 15,
-                                 (m_negative ? TFT_WHITE : TFT_BLACK));
-    }
-
-    switch (t_mode)
-    {
-    case PreferenceModes::DISPLAY_NEG:
-        m_displayBuffer.fillTriangle(0, 60,
-                                     8, 68,
-                                     0, 76,
-                                     (m_negative ? TFT_WHITE : TFT_BLACK));
-        break;
-
-    case PreferenceModes::LED:
-        m_displayBuffer.fillTriangle(0, 110,
-                                     8, 118,
-                                     0, 126,
-                                     (m_negative ? TFT_WHITE : TFT_BLACK));
-        break;
-
-    case PreferenceModes::BUZZER:
-        m_displayBuffer.fillTriangle(0, 160,
-                                     8, 168,
-                                     0, 176,
-                                     (m_negative ? TFT_WHITE : TFT_BLACK));
-        break;
-
-    default:
-        break;
+        if (states[i])
+        {
+            m_displayBuffer.fillRect(boxX + 3, y + 4, 8, 8, fg);
+        }
     }
 
     m_displayBuffer.pushSprite(0, 0);
@@ -449,6 +416,58 @@ void Display::drawFooter(bool t_vertical, String t_status)
 
         setTextAttributes(m_fontText, 1, 0);
         m_displayBuffer.drawString(t_status, 120 - (m_displayBuffer.textWidth(t_status) / 2.0), 112);
+    }
+}
+
+void Display::drawWideHeader(String t_status)
+{
+    const int32_t w = M5.Lcd.width();
+    const uint32_t fg = (m_negative ? TFT_WHITE : TFT_BLACK);
+
+    m_displayBuffer.drawLine(0, 22, w, 22, fg);
+
+    setTextAttributes(m_fontTextSmall, 1, 0);
+    m_displayBuffer.drawString(t_status, 6, 3);
+
+    drawBatteryText();
+    drawBatteryIcon();
+}
+
+void Display::drawWideField(String t_label, String t_value, int32_t t_centreX)
+{
+    setTextAttributes(m_fontTextSmall, 1, 1); // top centre
+
+    m_displayBuffer.drawString(t_label, t_centreX, 38);
+
+    setTextAttributes(m_fontTitles18, 1, 1);
+    m_displayBuffer.drawString(t_value, t_centreX, 58);
+}
+
+void Display::drawWideList(const char *const t_items[], int t_count, int t_selected)
+{
+    const int32_t w = M5.Lcd.width();
+    const uint32_t fg = (m_negative ? TFT_WHITE : TFT_BLACK);
+
+    // Rows down the left, marker in the gutter. 135px of height fits three
+    // comfortably at this spacing.
+    const int32_t firstY = 38;
+    const int32_t stepY = 30;
+
+    setTextAttributes(m_fontText, 1, 0);
+
+    for (int i = 0; i < t_count; i++)
+    {
+        int32_t y = firstY + (i * stepY);
+
+        m_displayBuffer.drawString(t_items[i], 22, y);
+
+        if (i == t_selected)
+        {
+            m_displayBuffer.fillTriangle(8, y + 1,
+                                         16, y + 8,
+                                         8, y + 15,
+                                         fg);
+        }
     }
 }
 
