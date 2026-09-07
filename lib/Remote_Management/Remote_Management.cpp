@@ -114,26 +114,37 @@ void Remote::update()
 
 void Remote::incDelay()
 {
-    m_delay += DELAY_INCREMENT;
+    int step = DELAY_INCREMENT * nextStepMultiplier(AccelField::DELAY);
+
+    if (m_delay + step > static_cast<int>(MAX_DELAY))
+    {
+        m_delay = MAX_DELAY;
+    }
+    else
+    {
+        m_delay += step;
+    }
     m_pPreferences->setDelay(m_delay);
 }
 
 void Remote::decDelay()
 {
-    if (m_delay - DELAY_INCREMENT < MIN_DELAY)
+    int step = DELAY_INCREMENT * nextStepMultiplier(AccelField::DELAY);
+
+    if (m_delay - step < static_cast<int>(MIN_DELAY))
     {
         m_delay = MIN_DELAY;
     }
     else
     {
-        m_delay -= DELAY_INCREMENT;
+        m_delay -= step;
     }
     m_pPreferences->setDelay(m_delay);
 }
 
 void Remote::incShots()
 {
-    int step = nextShotsStep();
+    int step = nextStepMultiplier(AccelField::SHOTS);
 
     if (m_shots + step > MAX_SHOTS)
     {
@@ -148,7 +159,7 @@ void Remote::incShots()
 
 void Remote::decShots()
 {
-    int step = nextShotsStep();
+    int step = nextStepMultiplier(AccelField::SHOTS);
 
     if (m_shots - step < static_cast<int>(MIN_SHOTS))
     {
@@ -163,19 +174,34 @@ void Remote::decShots()
 
 void Remote::incInterval()
 {
-    m_interval += INTERVAL_INCREMENT;
+    unsigned long step =
+        INTERVAL_INCREMENT * (unsigned long)nextStepMultiplier(AccelField::INTERVAL);
+
+    if (m_interval + step > MAX_INTERVAL)
+    {
+        m_interval = MAX_INTERVAL;
+    }
+    else
+    {
+        m_interval += step;
+    }
     m_pPreferences->setInterval(m_interval);
 }
 
 void Remote::decInterval()
 {
-    if (m_interval - INTERVAL_INCREMENT < MIN_INTERVAL)
+    unsigned long step =
+        INTERVAL_INCREMENT * (unsigned long)nextStepMultiplier(AccelField::INTERVAL);
+
+    // m_interval is unsigned: compare before subtracting so a large step
+    // cannot wrap around to a huge value.
+    if (m_interval < MIN_INTERVAL + step)
     {
         m_interval = MIN_INTERVAL;
     }
     else
     {
-        m_interval -= INTERVAL_INCREMENT;
+        m_interval -= step;
     }
     m_pPreferences->setInterval(m_interval);
 }
@@ -334,40 +360,45 @@ void Remote::startTrigger()
     m_startedShots = true;
 }
 
-// Returns the step size for this shots adjustment.
+// Returns how many base increments a click should apply.
 //
-// An isolated click (or the first few of a burst) always steps by 1, so exact
-// values such as 247 remain selectable. Clicking rapidly builds a streak and
-// grows the step, making 300+ reachable in a handful of presses. Pausing
-// longer than SHOTS_ACCEL_WINDOW_MS resets to single steps.
-int Remote::nextShotsStep()
+// An isolated click (or the first few of a burst) applies exactly one, so
+// exact values stay selectable. Clicking rapidly builds a streak and grows
+// the multiplier, making large targets reachable in a handful of presses.
+// Pausing longer than ACCEL_WINDOW_MS, or moving to a different field,
+// resets to single steps.
+int Remote::nextStepMultiplier(AccelField t_field)
 {
     unsigned long now = millis();
 
-    if (m_lastShotsChange != 0 &&
-        (long)(now - m_lastShotsChange) < (long)SHOTS_ACCEL_WINDOW_MS)
+    bool sameField = (t_field == m_accelField);
+    bool inWindow = (m_lastAccelChange != 0) &&
+                    ((long)(now - m_lastAccelChange) < (long)ACCEL_WINDOW_MS);
+
+    if (sameField && inWindow)
     {
-        if (m_shotsClickStreak < 1000) // avoid unbounded growth
+        if (m_accelClickStreak < 1000) // avoid unbounded growth
         {
-            m_shotsClickStreak++;
+            m_accelClickStreak++;
         }
     }
     else
     {
-        m_shotsClickStreak = 0; // user paused, back to exact single steps
+        m_accelClickStreak = 0; // paused, or switched field
     }
 
-    m_lastShotsChange = now;
+    m_accelField = t_field;
+    m_lastAccelChange = now;
 
-    if (m_shotsClickStreak < SHOTS_ACCEL_AFTER_CLICKS)
+    if (m_accelClickStreak < ACCEL_AFTER_CLICKS)
     {
         return 1;
     }
-    if (m_shotsClickStreak < SHOTS_ACCEL_AFTER_CLICKS + 6)
+    if (m_accelClickStreak < ACCEL_AFTER_CLICKS + 6)
     {
         return 5;
     }
-    if (m_shotsClickStreak < SHOTS_ACCEL_AFTER_CLICKS + 16)
+    if (m_accelClickStreak < ACCEL_AFTER_CLICKS + 16)
     {
         return 25;
     }

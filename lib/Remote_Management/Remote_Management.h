@@ -50,17 +50,33 @@ private:
     static constexpr unsigned long INTERVAL_INCREMENT = 100;  // ms
 
     static constexpr int MAX_SHOTS = 9999;
+    static constexpr unsigned long MAX_INTERVAL = 3600000;  // 1 hour, ms
+    static constexpr unsigned int MAX_DELAY = 3600;         // 1 hour, s
 
-    // Click acceleration for the shots setting. An isolated click always
-    // changes the value by exactly 1, so any number (e.g. 247) stays
-    // reachable. Holding a rapid cadence grows the step; pausing resets it.
-    static constexpr unsigned long SHOTS_ACCEL_WINDOW_MS = 400;
-    static constexpr int SHOTS_ACCEL_AFTER_CLICKS = 4;
+    // Click acceleration, shared by shots, interval and delay. An isolated
+    // click always changes the value by one base increment, so exact values
+    // stay reachable; a rapid cadence multiplies the step, and pausing
+    // resets it.
+    static constexpr unsigned long ACCEL_WINDOW_MS = 400;
+    static constexpr int ACCEL_AFTER_CLICKS = 4;
 
-    unsigned long m_lastShotsChange = 0;
-    int m_shotsClickStreak = 0;
+    // Which field the current click streak belongs to. Switching fields
+    // restarts the streak, so speed built up on one value does not carry
+    // over to the next.
+    enum class AccelField : uint8_t
+    {
+        NONE = 0,
+        SHOTS,
+        INTERVAL,
+        DELAY
+    };
 
-    int nextShotsStep();
+    unsigned long m_lastAccelChange = 0;
+    int m_accelClickStreak = 0;
+    AccelField m_accelField = AccelField::NONE;
+
+    // Returns how many base increments this click should apply.
+    int nextStepMultiplier(AccelField t_field);
 
     RemotePreferences *m_pPreferences;
     bool m_startedCountdown;
