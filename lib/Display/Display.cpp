@@ -238,14 +238,26 @@ void Display::setRemoteShootingScreen(int t_shotsTaken,
 
     setTextAttributes(m_fontTextSmall, 1, 0);
 
-    m_displayBuffer.drawString("Interval", 8, 120);
-    m_displayBuffer.drawString("Next", 8, 150);
+    m_displayBuffer.drawString("Interval", 8, 118);
+    m_displayBuffer.drawString("Next", 8, 145);
 
     m_displayBuffer.setTextDatum(2); // top right
     m_displayBuffer.drawString(String(t_interval / 1000.0, 1) + "s",
-                               M5.Lcd.width() - 8, 120);
+                               M5.Lcd.width() - 8, 118);
     m_displayBuffer.drawString(String(t_timeToNext / 1000.0, 1) + "s",
-                               M5.Lcd.width() - 8, 150);
+                               M5.Lcd.width() - 8, 145);
+
+    // Remaining shots, useful at a glance during a long unattended run
+    int remaining = t_totalShots - t_shotsTaken;
+    if (remaining < 0)
+    {
+        remaining = 0;
+    }
+
+    m_displayBuffer.setTextDatum(0);
+    m_displayBuffer.drawString("Left", 8, 172);
+    m_displayBuffer.setTextDatum(2);
+    m_displayBuffer.drawString(String(remaining), M5.Lcd.width() - 8, 172);
 
     m_displayBuffer.pushSprite(0, 0);
 }

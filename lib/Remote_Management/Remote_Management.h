@@ -31,8 +31,12 @@ public:
     int getShots();
     int getInterval();
 
-    // Progress reporting for the shooting screen
-    int getShotsTaken();
+    // Progress reporting for the shooting screen.
+    // These report sequence progress only; the configured shot count
+    // (getShots()) is a separate concept and is never modified by a sequence.
+    int getShotsTaken();      // shutter commands sent so far
+    int getRemainingShots();  // shutter commands still to send
+    int getTotalShots();      // configured total for this sequence
     int getRemainingDelay();
     unsigned long getTimeToNextTrigger();
     bool isShooting();
@@ -45,9 +49,18 @@ private:
     static constexpr unsigned int DELAY_INCREMENT = 1;  // s
     static constexpr unsigned long INTERVAL_INCREMENT = 100;  // ms
 
-    // Shots are adjusted with a variable step so that large counts (e.g. 300)
-    // do not require hundreds of button presses.
-    static int shotsIncrementFor(int t_shots);
+    static constexpr int MAX_SHOTS = 9999;
+
+    // Click acceleration for the shots setting. An isolated click always
+    // changes the value by exactly 1, so any number (e.g. 247) stays
+    // reachable. Holding a rapid cadence grows the step; pausing resets it.
+    static constexpr unsigned long SHOTS_ACCEL_WINDOW_MS = 400;
+    static constexpr int SHOTS_ACCEL_AFTER_CLICKS = 4;
+
+    unsigned long m_lastShotsChange = 0;
+    int m_shotsClickStreak = 0;
+
+    int nextShotsStep();
 
     RemotePreferences *m_pPreferences;
     bool m_startedCountdown;
@@ -55,6 +68,7 @@ private:
 
     int m_remainingDelay = -1;
     int m_remainingShots = -1;
+    bool m_firstShotPending = false;
 
     int m_delay;  // ms
     int m_shots;

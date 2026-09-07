@@ -34,8 +34,14 @@ Remote *m_pRemote;
 Led m_led;
 bool m_checkButtonState = true;
 
-// Set by the battery Ticker, consumed by the main loop.
-volatile bool m_batteryRefreshPending = false;
+// Battery refresh scheduling (main-loop, not timer-task).
+unsigned long m_nextBatteryRefresh = 0;
+const uint32_t BATTERY_REFRESH_MS = 20000;
+
+// Last values pushed to the display, so we only redraw on change.
+int8_t m_lastBatteryPerc = -2; // -2 = nothing pushed yet (-1 means "--%")
+bool m_lastCharging = false;
+
 void handleBatteryRefresh();
 
 uint32_t m_sleepCount;
@@ -128,9 +134,19 @@ void trigger()
     canonBle.trigger();
 }
 
-// Throttle the shooting screen refresh so we do not redraw every 20ms loop.
+// Shooting screen redraw control. We refresh the "time to next shot" on a
+// slow cadence, but redraw immediately when the shot count, countdown, or
+// state changes. Redrawing every 20ms loop would flicker.
 unsigned long m_nextShootingRefresh = 0;
-const uint32_t SHOOTING_REFRESH_MS = 200;
+const uint32_t SHOOTING_REFRESH_MS = 1000;
+
+// How long the COMPLETE screen stays up before returning to Ready.
+unsigned long m_completeScreenUntil = 0;
+const uint32_t COMPLETE_SCREEN_MS = 5000;
+
+int m_lastDrawnShotsTaken = -1;
+int m_lastDrawnRemainingDelay = -1;
+bool m_lastDrawnShooting = false;
 
 void setRemoteShootingDisplay(String t_status)
 {
@@ -144,16 +160,36 @@ void setRemoteShootingDisplay(String t_status)
 
 void remoteFinished()
 {
-    // Show the final count instead of dropping straight back to the menu,
-    // so the last frame confirms the full sequence was sent.
-    M5_display.setRemoteShootingScreen(m_pRemote->getShots(),
+    // Show the final count so the user can confirm the programmed sequence
+    // reached its requested total, then fall back to Ready after a moment.
+    // getShotsTaken() is read before Remote clears its progress, so this
+    // reports what was actually sent rather than assuming the full count.
+    int taken = m_pRemote->getShotsTaken();
+    int total = m_pRemote->getTotalShots();
+
+    if (taken > 0) // a real sequence finished (not an instant single shot)
+    {
+        M5_display.setRemoteShootingScreen(taken,
+                                           total,
+                                           m_pRemote->getInterval(),
+                                           0,
+                                           0,
+                                           "COMPLETE");
+
+        m_completeScreenUntil = millis() + COMPLETE_SCREEN_MS;
+    }
+    else
+    {
+        M5_display.setRemoteMenuScreen(m_pRemote->getDelay(),
                                        m_pRemote->getShots(),
                                        m_pRemote->getInterval(),
-                                       0,
-                                       0,
-                                       "Complete");
+                                       "Ready");
+    }
 
     m_nextShootingRefresh = 0;
+    m_lastDrawnShotsTaken = -1;
+    m_lastDrawnRemainingDelay = -1;
+    m_lastDrawnShooting = false;
 }
 
 void loop()
@@ -237,8 +273,22 @@ void loop()
         m_sleepCount = millis() + m_sleepDuration;
     }
 
+    // Never auto-sleep while a finite Remote sequence is running: the sleep
+    // path disconnects the camera, which would silently abort an unattended
+    // astro run. The idle timer only counts button inactivity, and shooting
+    // does not press buttons, so an active sequence must be exempt here in
+    // the same way TIMELAPSE already is.
+    bool remoteSequenceActive = (currentMainProgram == MainPrograms::REMOTE) &&
+                                m_pRemote->isStarted();
+
+    if (remoteSequenceActive)
+    {
+        m_sleepCount = millis() + m_sleepDuration;
+    }
+
     if (currentMainProgram != MainPrograms::TIMELAPSE &&
-        canonBle.isConnected() && millis() > m_sleepCount && !m_disconnecting) // going to sleep mode to release camera and remote
+        !remoteSequenceActive &&
+        canonBle.isConnected() && (long)(millis() - m_sleepCount) > 0 && !m_disconnecting) // going to sleep mode to release camera and remote
     {
         log_v("Going to sleep, disconnecting camera...");
         m_disconnecting = true;
@@ -252,6 +302,19 @@ void loop()
                                     currentMainProgram != MainPrograms::PREFERENCES)) // camera disconnected
     {
         log_v("Camera disconnected");
+
+        // If a sequence was running, abort it rather than continuing to send
+        // triggers into a dead link, which would inflate the progress count
+        // with photographs that were never taken.
+        if (currentMainProgram == MainPrograms::REMOTE && m_pRemote->isStarted())
+        {
+            log_e("[REMOTE] BLE lost mid-sequence at %d/%d, aborting",
+                  m_pRemote->getShotsTaken(), m_pRemote->getTotalShots());
+
+            m_pRemote->startOnOFF(); // toggles a running sequence to stopped
+            m_completeScreenUntil = 0;
+        }
+
         m_currentPage = DISCONNECTING; // using current page will lock other interactions
     }
 
@@ -453,12 +516,39 @@ void loop()
             // update remote shooting
             m_pRemote->update();
 
-            // Live progress while a sequence is running
-            if ((m_pRemote->isShooting() || m_pRemote->isStarted()) &&
-                millis() > m_nextShootingRefresh)
+            // COMPLETE screen has been shown long enough, return to Ready.
+            if (m_completeScreenUntil != 0 &&
+                (long)(millis() - m_completeScreenUntil) >= 0)
             {
-                m_nextShootingRefresh = millis() + SHOOTING_REFRESH_MS;
-                setRemoteShootingDisplay("Shooting");
+                m_completeScreenUntil = 0;
+                M5_display.setRemoteMenuScreen(m_pRemote->getDelay(),
+                                               m_pRemote->getShots(),
+                                               m_pRemote->getInterval(),
+                                               "Ready");
+            }
+
+            // Live progress while a sequence is running. Redraw when
+            // something the user can see actually changed, plus a slow tick
+            // to keep the "next shot" countdown moving.
+            if (m_pRemote->isStarted())
+            {
+                int shotsTaken = m_pRemote->getShotsTaken();
+                int remainingDelay = m_pRemote->getRemainingDelay();
+                bool shooting = m_pRemote->isShooting();
+
+                bool changed = (shotsTaken != m_lastDrawnShotsTaken) ||
+                               (remainingDelay != m_lastDrawnRemainingDelay) ||
+                               (shooting != m_lastDrawnShooting);
+
+                if (changed || (long)(millis() - m_nextShootingRefresh) >= 0)
+                {
+                    m_lastDrawnShotsTaken = shotsTaken;
+                    m_lastDrawnRemainingDelay = remainingDelay;
+                    m_lastDrawnShooting = shooting;
+
+                    m_nextShootingRefresh = millis() + SHOOTING_REFRESH_MS;
+                    setRemoteShootingDisplay("SHOOTING");
+                }
             }
 
             if (btnAPressDebounced)
@@ -466,12 +556,20 @@ void loop()
                 if (m_pRemote->startOnOFF())
                 {
                     log_v("Start remote");
+
+                    m_lastDrawnShotsTaken = -1; // force an immediate draw
+                    m_lastDrawnRemainingDelay = -1;
+                    m_lastDrawnShooting = false;
+
                     m_nextShootingRefresh = millis() + SHOOTING_REFRESH_MS;
-                    setRemoteShootingDisplay("Shooting");
+                    setRemoteShootingDisplay("SHOOTING");
                 }
                 else
                 {
                     log_v("Stop remote");
+
+                    m_completeScreenUntil = 0;
+
                     M5_display.setRemoteMenuScreen(m_pRemote->getDelay(),
                                                    m_pRemote->getShots(),
                                                    m_pRemote->getInterval(),
@@ -591,9 +689,10 @@ void loop()
     delay(20);
 }
 
-// LiPo discharge curve: voltage (V) -> state of charge (%).
-// Li-ion cells are non-linear, so interpolate between measured points
-// instead of assuming a straight line from 3.27V to 4.20V.
+// LiPo discharge curve: voltage (V) -> approximate state of charge (%).
+// Li-ion cells are not linear, so interpolate between measured points rather
+// than assuming a straight line. This is an approximation, not a calibrated
+// fuel gauge -- it is intended to be stable and monotonic, not precise.
 struct BatteryCurvePoint
 {
     float voltage;
@@ -601,38 +700,37 @@ struct BatteryCurvePoint
 };
 
 static constexpr BatteryCurvePoint BATTERY_CURVE[] = {
-    {4.20f, 100}, {4.15f, 95}, {4.10f, 90}, {4.05f, 80}, {4.00f, 70},
-    {3.95f, 60},  {3.90f, 50}, {3.85f, 40}, {3.80f, 30}, {3.75f, 20},
-    {3.70f, 10},  {3.60f, 5},  {3.30f, 0}};
+    {4.20f, 100}, {4.15f, 95}, {4.10f, 90}, {4.05f, 82}, {4.00f, 75},
+    {3.95f, 65},  {3.90f, 55}, {3.85f, 45}, {3.80f, 35}, {3.75f, 25},
+    {3.70f, 15},  {3.60f, 8},  {3.50f, 3},  {3.30f, 0}};
 
 static constexpr size_t BATTERY_CURVE_SIZE =
     sizeof(BATTERY_CURVE) / sizeof(BATTERY_CURVE[0]);
 
-int8_t getBatteryLevel(void)
+// Exponential moving average of the raw voltage, so the displayed percentage
+// does not jump around with ADC noise or momentary load from the BLE radio.
+float m_batteryVoltageAvg = 0.0f;
+const float BATTERY_EMA_ALPHA = 0.3f;
+
+int8_t percentForVoltage(float t_voltage)
 {
-    float voltage = M5.Axp.GetBatVoltage();
-
-    log_v("Batt voltage: %.3f", voltage);
-
-    if (voltage >= BATTERY_CURVE[0].voltage)
+    if (t_voltage >= BATTERY_CURVE[0].voltage)
     {
         return 100;
     }
 
     for (size_t i = 1; i < BATTERY_CURVE_SIZE; i++)
     {
-        if (voltage >= BATTERY_CURVE[i].voltage)
+        if (t_voltage >= BATTERY_CURVE[i].voltage)
         {
             // Linear interpolation between the two surrounding curve points
             const BatteryCurvePoint &upper = BATTERY_CURVE[i - 1];
             const BatteryCurvePoint &lower = BATTERY_CURVE[i];
 
             float span = upper.voltage - lower.voltage;
-            float ratio = (voltage - lower.voltage) / span;
+            float ratio = (t_voltage - lower.voltage) / span;
 
             float percent = lower.percent + ratio * (upper.percent - lower.percent);
-
-            log_v("Batt level: %.1f%%", percent);
 
             return (int8_t)round(percent);
         }
@@ -641,32 +739,93 @@ int8_t getBatteryLevel(void)
     return 0;
 }
 
-// AXP192 register 0x01 bit 6 is the charging indicator.
-// M5.Axp.GetBatState() cannot be used here: it does "Read8bit(0x01) | 0x20",
-// a bitwise OR that is always non-zero, so it always reports true.
+int8_t getBatteryLevel(void)
+{
+    float voltage = M5.Axp.GetBatVoltage();
+
+    // A wildly out-of-range reading means the ADC gave us nonsense; report
+    // unavailable (-1) so the display shows "--%" instead of a bogus number.
+    if (voltage < 2.0f || voltage > 5.0f)
+    {
+        log_w("[BATTERY] implausible voltage=%.2fV, reporting unavailable", voltage);
+        return -1;
+    }
+
+    if (m_batteryVoltageAvg <= 0.0f) // first sample, seed the average
+    {
+        m_batteryVoltageAvg = voltage;
+    }
+    else
+    {
+        m_batteryVoltageAvg = (BATTERY_EMA_ALPHA * voltage) +
+                              ((1.0f - BATTERY_EMA_ALPHA) * m_batteryVoltageAvg);
+    }
+
+    int8_t percent = percentForVoltage(m_batteryVoltageAvg);
+
+    // Clamp defensively; the curve should already guarantee this range.
+    if (percent > 100)
+    {
+        percent = 100;
+    }
+    else if (percent < 0)
+    {
+        percent = 0;
+    }
+
+    return percent;
+}
+
+// Charging detection.
+//
+// M5.Axp.GetBatState() cannot be used: the installed M5StickC-Plus library
+// implements it as "Read8bit(0x01) | 0x20" -- a bitwise OR, not AND -- which
+// is always non-zero, so it unconditionally returns true.
+//
+// AXP192 registers used here:
+//   0x00 bit 2 (0x04) : VBUS present and usable (USB plugged in)
+//   0x01 bit 6 (0x40) : battery charging (clears when the battery is full)
+//
+// Both are required so that "USB connected but battery already full" reports
+// not-charging, and so a single bit's polarity cannot make the icon stick on.
 bool isCharging(void)
 {
-    return (M5.Axp.Read8bit(0x01) & 0x40) != 0;
+    uint8_t powerStatus = M5.Axp.Read8bit(0x00);
+    uint8_t chargeStatus = M5.Axp.Read8bit(0x01);
+
+    bool vbusPresent = (powerStatus & 0x04) != 0;
+    bool charging = (chargeStatus & 0x40) != 0;
+
+    return vbusPresent && charging;
 }
 
-// Runs from a Ticker (timer task), NOT the main loop. Drawing here would race
-// the main loop on the shared sprite buffer, so only raise a flag and let the
-// main loop do the redraw.
-void setBatteryLevel()
-{
-    m_batteryRefreshPending = true;
-}
-
-// Called from the main loop only.
+// Battery sampling runs from normal loop context on a millis() schedule.
+// It deliberately does NOT run from a Ticker: a Ticker callback executes in a
+// timer task and would draw to the same sprite buffer as the main loop.
 void handleBatteryRefresh()
 {
-    if (!m_batteryRefreshPending)
+    if ((long)(millis() - m_nextBatteryRefresh) < 0)
     {
         return;
     }
-    m_batteryRefreshPending = false;
+    m_nextBatteryRefresh = millis() + BATTERY_REFRESH_MS;
 
-    M5_display.setBatteryInfos(getBatteryLevel(), isCharging());
+    int8_t percent = getBatteryLevel();
+    bool charging = isCharging();
+
+    log_i("[BATTERY] voltage=%.2fV estimated=%d%% charging=%s",
+          m_batteryVoltageAvg, percent, charging ? "true" : "false");
+
+    // Only redraw when something actually changed, to avoid flicker.
+    if (percent == m_lastBatteryPerc && charging == m_lastCharging)
+    {
+        return;
+    }
+
+    m_lastBatteryPerc = percent;
+    m_lastCharging = charging;
+
+    M5_display.setBatteryInfos(percent, charging);
 
     switch (m_currentPage)
     {
@@ -752,6 +911,11 @@ void setup()
     // M5_display.set_main_menu_screen(m_pTimelapse.get_interval(), "Ready for single shot");
     set_current_program_display();
 
-    m_blinker.attach_ms(30000, setBatteryLevel);
+    // Take an initial battery reading so the header does not sit at "--%"
+    // until the first scheduled refresh. Battery refresh is handled by
+    // handleBatteryRefresh() from the main loop, not by a Ticker.
+    m_nextBatteryRefresh = millis();
+    handleBatteryRefresh();
+
     m_sleepCount = millis() + m_sleepDuration;
 }

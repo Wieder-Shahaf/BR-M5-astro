@@ -30,7 +30,7 @@ void Remote::update()
         {
             if (m_remainingDelay < 2)
             {
-                if (millis() > m_125) // every 125ms
+                if ((long)(millis() - m_125) >= 0) // every 125ms
                 {
                     m_125 = millis() + 125;
 
@@ -40,7 +40,7 @@ void Remote::update()
             }
             else
             {
-                if (millis() > m_500) // every 500ms
+                if ((long)(millis() - m_500) >= 0) // every 500ms
                 {
                     m_500 = millis() + 500;
 
@@ -49,17 +49,18 @@ void Remote::update()
                 }
             }
 
-            if (millis() > m_1000) // every second
+            if ((long)(millis() - m_1000) >= 0) // every second
             {
-                if (m_remainingDelay > 0)
-                {
-                    log_d("Remaining seconds: %d", m_remainingDelay);
+                m_1000 = millis() + 1000;
 
-                    m_1000 = millis() + 1000;
+                m_remainingDelay--;
 
-                    m_remainingDelay--;
-                }
-                else
+                log_d("Remaining seconds: %d", m_remainingDelay);
+
+                // Start on the tick that reaches zero. Previously an extra
+                // tick was needed to notice the counter had hit zero, so a
+                // 5s delay actually took 6s before the first shot.
+                if (m_remainingDelay <= 0)
                 {
                     log_i("Start Shots logic");
 
@@ -71,40 +72,41 @@ void Remote::update()
 
     if (m_startedShots)
     {
-        if (m_shots == 1) // No need to apply any interval
+        // Guard against an inconsistent state (e.g. m_startedShots set without
+        // a valid remaining count). Finish rather than spin forever.
+        if (m_remainingShots <= 0)
         {
-            log_v("TRIGGER!");
-            m_pFuncTrigger();
+            log_w("[REMOTE] Shooting flag set with no remaining shots, finishing");
+
             m_startedShots = false;
+            m_remainingShots = -1;
 
             m_pFuncFinished();
+            return;
         }
-        else
+
+        // The first shot fires immediately; later shots wait for the interval.
+        // Signed comparison avoids the millis() rollover bug of "millis() > x".
+        if (m_firstShotPending || (long)(millis() - m_timeNextTrigger) >= 0)
         {
-            if (millis() > m_timeNextTrigger)
+            m_firstShotPending = false;
+
+            m_remainingShots--;
+
+            log_i("[REMOTE] Trigger %d/%d", m_shots - m_remainingShots, m_shots);
+            m_pFuncTrigger();
+
+            if (m_remainingShots == 0) // last requested shot taken, finish now
             {
-                if (m_remainingShots > 0)
-                {
-                    log_d("Remaining shots: %d", m_remainingShots);
+                log_i("[REMOTE] Sequence complete");
 
-                    m_remainingShots--;
+                m_startedShots = false;
 
-                    log_v("TRIGGER!");
-                    m_pFuncTrigger();
-
-                    if (m_remainingShots == 0) // last shot taken, finish now
-                    {
-                        log_i("Stop shots logic");
-
-                        m_startedShots = false;
-
-                        m_pFuncFinished();
-                    }
-                    else
-                    {
-                        m_timeNextTrigger = millis() + m_interval;
-                    }
-                }
+                m_pFuncFinished();
+            }
+            else
+            {
+                m_timeNextTrigger = millis() + m_interval;
             }
         }
     }
@@ -131,23 +133,22 @@ void Remote::decDelay()
 
 void Remote::incShots()
 {
-    m_shots += shotsIncrementFor(m_shots);
+    int step = nextShotsStep();
+
+    if (m_shots + step > MAX_SHOTS)
+    {
+        m_shots = MAX_SHOTS;
+    }
+    else
+    {
+        m_shots += step;
+    }
     m_pPreferences->setShots(m_shots);
 }
 
 void Remote::decShots()
 {
-    // Mirror incShots() exactly: pick the step that lands back on the value
-    // an inc would have come from. Using the raw band step here would make
-    // a band boundary asymmetric (e.g. 995 -> 1005 -> 905).
-    int step = shotsIncrementFor(m_shots - 1);
-
-    int candidate = m_shots - step;
-    if (candidate >= static_cast<int>(MIN_SHOTS) &&
-        candidate + shotsIncrementFor(candidate) != m_shots)
-    {
-        step = shotsIncrementFor(candidate);
-    }
+    int step = nextShotsStep();
 
     if (m_shots - step < static_cast<int>(MIN_SHOTS))
     {
@@ -195,15 +196,33 @@ bool Remote::startOnOFF()
 
 void Remote::startNow()
 {
+    // Immediate single shot. Previously this set m_startedShots = true without
+    // initialising m_remainingShots, which either fired a second unwanted
+    // trigger or left the object stuck in a shooting state.
+    if (m_startedCountdown || m_startedShots)
+    {
+        log_w("[REMOTE] Ignoring instant shot, sequence already running");
+        return;
+    }
+
+    log_i("[REMOTE] Instant single shot");
+
     m_pFuncTrigger();
-    m_startedShots = true;
+
+    m_startedCountdown = false;
+    m_startedShots = false;
+    m_remainingDelay = -1;
+    m_remainingShots = -1;
 
     m_pFuncFinished();
 }
 
 bool Remote::isStarted()
 {
-    return m_startedCountdown;
+    // A finite sequence is active during the countdown OR while shooting.
+    // This previously returned only the countdown state, so callers could not
+    // tell that a sequence was still running.
+    return m_startedCountdown || m_startedShots;
 }
 
 int Remote::getDelay()
@@ -231,6 +250,21 @@ int Remote::getShotsTaken()
     return m_shots - m_remainingShots;
 }
 
+int Remote::getRemainingShots()
+{
+    if (m_remainingShots < 0) // not running
+    {
+        return 0;
+    }
+
+    return m_remainingShots;
+}
+
+int Remote::getTotalShots()
+{
+    return m_shots;
+}
+
 int Remote::getRemainingDelay()
 {
     return m_remainingDelay;
@@ -238,19 +272,15 @@ int Remote::getRemainingDelay()
 
 unsigned long Remote::getTimeToNextTrigger()
 {
-    if (!m_startedShots || m_shots == 1)
+    if (!m_startedShots || m_firstShotPending)
     {
         return 0;
     }
 
-    unsigned long now = millis();
+    // Signed difference is rollover-safe.
+    long remaining = (long)(m_timeNextTrigger - millis());
 
-    if (now >= m_timeNextTrigger)
-    {
-        return 0;
-    }
-
-    return m_timeNextTrigger - now;
+    return remaining > 0 ? (unsigned long)remaining : 0;
 }
 
 bool Remote::isShooting()
@@ -262,17 +292,35 @@ bool Remote::isShooting()
 
 void Remote::launch()
 {
+    log_i("[REMOTE] Starting sequence: delay=%ds shots=%d interval=%lums",
+          m_delay, m_shots, m_interval);
+
     m_remainingDelay = m_delay;
     m_remainingShots = m_shots;
 
     m_startedCountdown = true;
     m_startedShots = false;
+    m_firstShotPending = true;
+
+    // Seed the countdown timers. Without this, the first tick fires
+    // immediately on the next update() and consumes one count before the
+    // countdown really begins, making a 5s delay take 6s.
+    unsigned long now = millis();
+    m_1000 = now + 1000;
+    m_500 = now;
+    m_125 = now;
 }
 
 void Remote::stop()
 {
+    // Manual early stop. Only sequence progress is cleared; the user's
+    // configured m_shots value is left untouched.
+    log_i("[REMOTE] Sequence stopped by user after %d/%d",
+          getShotsTaken(), m_shots);
+
     m_startedCountdown = false;
     m_startedShots = false;
+    m_firstShotPending = false;
 
     m_remainingDelay = -1;
     m_remainingShots = -1;
@@ -286,19 +334,42 @@ void Remote::startTrigger()
     m_startedShots = true;
 }
 
-int Remote::shotsIncrementFor(int t_shots)
+// Returns the step size for this shots adjustment.
+//
+// An isolated click (or the first few of a burst) always steps by 1, so exact
+// values such as 247 remain selectable. Clicking rapidly builds a streak and
+// grows the step, making 300+ reachable in a handful of presses. Pausing
+// longer than SHOTS_ACCEL_WINDOW_MS resets to single steps.
+int Remote::nextShotsStep()
 {
-    if (t_shots < 20)
+    unsigned long now = millis();
+
+    if (m_lastShotsChange != 0 &&
+        (long)(now - m_lastShotsChange) < (long)SHOTS_ACCEL_WINDOW_MS)
+    {
+        if (m_shotsClickStreak < 1000) // avoid unbounded growth
+        {
+            m_shotsClickStreak++;
+        }
+    }
+    else
+    {
+        m_shotsClickStreak = 0; // user paused, back to exact single steps
+    }
+
+    m_lastShotsChange = now;
+
+    if (m_shotsClickStreak < SHOTS_ACCEL_AFTER_CLICKS)
     {
         return 1;
     }
-    if (t_shots < 100)
+    if (m_shotsClickStreak < SHOTS_ACCEL_AFTER_CLICKS + 6)
     {
         return 5;
     }
-    if (t_shots < 1000)
+    if (m_shotsClickStreak < SHOTS_ACCEL_AFTER_CLICKS + 16)
     {
-        return 10;
+        return 25;
     }
-    return 100;
+    return 50;
 }
