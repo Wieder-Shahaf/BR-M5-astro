@@ -178,52 +178,63 @@ void Display::setRemoteShootingScreen(int t_shotsTaken,
                                       int t_remainingDelay,
                                       String t_status)
 {
-    if (m_lastRotation != 0)
+    // Landscape (240x135). The shooting screen is the one you read from a
+    // distance in the dark, so it gets the wide orientation: the counter and
+    // progress bar have 240px to work with instead of 135.
+    if (m_lastRotation != 1)
     {
-        M5.Lcd.setRotation(0);
+        M5.Lcd.setRotation(1);
 
         m_displayBuffer.deleteSprite();
         m_displayBuffer.createSprite(M5.Lcd.width(), M5.Lcd.height());
 
-        m_lastRotation = 0;
+        m_lastRotation = 1;
         log_v("Rotated display");
     }
 
-    m_displayBuffer.fillRect(0, 0, M5.Lcd.width(), M5.Lcd.height(),
-                             (m_negative ? TFT_BLACK : TFT_WHITE));
+    const int32_t w = M5.Lcd.width();
+    const int32_t h = M5.Lcd.height();
 
-    drawHeader(true);
-    drawFooter(true, t_status);
+    m_displayBuffer.fillRect(0, 0, w, h, (m_negative ? TFT_BLACK : TFT_WHITE));
+
+    const uint32_t fg = (m_negative ? TFT_WHITE : TFT_BLACK);
+
+    // Header: battery on the right, status on the left, one rule beneath.
+    m_displayBuffer.drawLine(0, 22, w, 22, fg);
+
+    setTextAttributes(m_fontTextSmall, 1, 0);
+    m_displayBuffer.drawString(t_status, 6, 3);
+
+    drawBatteryText();
+    drawBatteryIcon();
 
     if (t_remainingDelay > 0) // still counting down before the first shot
     {
         setTextAttributes(m_fontText, 1, 1);
-        m_displayBuffer.drawString("Starting in", M5.Lcd.width() / 2, 70);
+        m_displayBuffer.drawString("Starting in", w / 2, 48);
 
         setTextAttributes(m_fontTitles24, 1, 1);
-        m_displayBuffer.drawNumber(t_remainingDelay, M5.Lcd.width() / 2, 115);
+        m_displayBuffer.drawNumber(t_remainingDelay, w / 2, 88);
 
         setTextAttributes(m_fontTextSmall, 1, 1);
-        m_displayBuffer.drawString(String(t_totalShots) + " shots",
-                                   M5.Lcd.width() / 2, 165);
+        m_displayBuffer.drawString(String(t_totalShots) + " shots", w / 2, 120);
 
         m_displayBuffer.pushSprite(0, 0);
         return;
     }
 
-    // Progress counter: "137 / 300"
-    setTextAttributes(m_fontTitles18, 1, 1);
+    // Progress counter: "137 / 300", the thing you read from across the field.
+    setTextAttributes(m_fontTitles24, 1, 1);
     m_displayBuffer.drawString(String(t_shotsTaken) + " / " + String(t_totalShots),
-                               M5.Lcd.width() / 2, 62);
+                               w / 2, 55);
 
     // Progress bar
-    const int32_t barX = 10;
-    const int32_t barY = 95;
-    const int32_t barW = M5.Lcd.width() - 20;
-    const int32_t barH = 10;
+    const int32_t barX = 12;
+    const int32_t barY = 84;
+    const int32_t barW = w - 24;
+    const int32_t barH = 9;
 
-    m_displayBuffer.drawRect(barX, barY, barW, barH,
-                             (m_negative ? TFT_WHITE : TFT_BLACK));
+    m_displayBuffer.drawRect(barX, barY, barW, barH, fg);
 
     if (t_totalShots > 0 && t_shotsTaken > 0)
     {
@@ -232,32 +243,31 @@ void Display::setRemoteShootingScreen(int t_shotsTaken,
         {
             filled = barW;
         }
-        m_displayBuffer.fillRect(barX, barY, filled, barH,
-                                 (m_negative ? TFT_WHITE : TFT_BLACK));
+        m_displayBuffer.fillRect(barX, barY, filled, barH, fg);
     }
 
-    setTextAttributes(m_fontTextSmall, 1, 0);
-
-    m_displayBuffer.drawString("Interval", 8, 118);
-    m_displayBuffer.drawString("Next", 8, 145);
-
-    m_displayBuffer.setTextDatum(2); // top right
-    m_displayBuffer.drawString(String(t_interval / 1000.0, 1) + "s",
-                               M5.Lcd.width() - 8, 118);
-    m_displayBuffer.drawString(String(t_timeToNext / 1000.0, 1) + "s",
-                               M5.Lcd.width() - 8, 145);
-
-    // Remaining shots, useful at a glance during a long unattended run
+    // Bottom row: interval, next shot, remaining. Three columns across the
+    // width rather than stacked rows, which portrait forced.
     int remaining = t_totalShots - t_shotsTaken;
     if (remaining < 0)
     {
         remaining = 0;
     }
 
-    m_displayBuffer.setTextDatum(0);
-    m_displayBuffer.drawString("Left", 8, 172);
-    m_displayBuffer.setTextDatum(2);
-    m_displayBuffer.drawString(String(remaining), M5.Lcd.width() - 8, 172);
+    const int32_t labelY = 104;
+    const int32_t valueY = 118;
+
+    setTextAttributes(m_fontTextSmall, 1, 0);
+    m_displayBuffer.drawString("Interval", 8, labelY);
+    m_displayBuffer.drawString(String(t_interval / 1000.0, 1) + "s", 8, valueY);
+
+    m_displayBuffer.setTextDatum(1); // top centre
+    m_displayBuffer.drawString("Next", w / 2, labelY);
+    m_displayBuffer.drawString(String(t_timeToNext / 1000.0, 1) + "s", w / 2, valueY);
+
+    m_displayBuffer.setTextDatum(2); // top right
+    m_displayBuffer.drawString("Left", w - 8, labelY);
+    m_displayBuffer.drawString(String(remaining), w - 8, valueY);
 
     m_displayBuffer.pushSprite(0, 0);
 }
@@ -511,19 +521,24 @@ void Display::drawBatteryIcon()
 {
     if (m_charging)
     {
-        int32_t x = 74;
-        int32_t y = 3;
+        // Positioned relative to the right edge, just left of the percentage,
+        // so the bolt lands correctly in both portrait (135px) and landscape
+        // (240px). A previous absolute x = 74 put it mid-screen in landscape.
+        int32_t x = M5.Lcd.width() - 46;
+        int32_t y = 4;
+
+        const uint32_t fg = (m_negative ? TFT_WHITE : TFT_BLACK);
 
         m_displayBuffer.fillTriangle(
-            x + 7, y + 0,
-            x + 0, y + 11,
-            x + 5, y + 11,
-            (m_negative ? TFT_WHITE : TFT_BLACK));
+            x + 5, y + 0,
+            x + 0, y + 8,
+            x + 4, y + 8,
+            fg);
 
         m_displayBuffer.fillTriangle(
-            x + 5, y + 9,
-            x + 10, y + 9,
-            x + 4, y + 20,
-            (m_negative ? TFT_WHITE : TFT_BLACK));
+            x + 4, y + 6,
+            x + 8, y + 6,
+            x + 3, y + 15,
+            fg);
     }
 }
