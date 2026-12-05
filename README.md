@@ -1,115 +1,13 @@
-[![BR-M5 | Open-Source Bluetooth Remote for Canon Cameras](./.github/cover.png)](https://youtu.be/Gh5uEc2dNJM "BR-M5 | Open-Source Bluetooth Remote for Canon Cameras")
+# BR-M5 Astro
 
-# BR-M5: An open-source Bluetooth Remote for Canon cameras
+I made a small astrophotography adaptation to an existing open-source Canon Bluetooth remote. My changes focus on setting up a finite exposure sequence and seeing its progress on the M5StickC Plus. The remote and Canon Bluetooth support come from the upstream projects. [BR-M5 Custom](https://github.com/combatistor/BR-M5-custom) · [Original BR-M5](https://github.com/ArthurFDLR/BR-M5)
 
-> ### About this fork
->
-> An astrophotography-focused fork of [combatistor/BR-M5-custom](https://github.com/combatistor/BR-M5-custom),
-> itself a fork of [ArthurFDLR/BR-M5](https://github.com/ArthurFDLR/BR-M5).
-> Developed and tested against a Canon EOS M50 Mark I.
->
-> **The Canon BLE layer (`lib/CanonBLERemote/`) is unmodified** — that part was
-> already working and is the hardest piece to get right.
->
-> #### What's different
->
-> * **Finite sequences that stop exactly.** Set a shot count and the remote sends
->   precisely that many shutter commands, then finishes immediately rather than
->   waiting out one more interval.
-> * **Shot progress display.** `137 / 300` with a progress bar, the interval, time
->   to the next frame and how many are left.
-> * **Click acceleration** on shots, interval and delay. An isolated click still
->   steps by one, so exact values stay reachable; a rapid cadence multiplies the
->   step. Reaching 300 shots takes ~21 clicks instead of 299, and a 22 s interval
->   ~18 clicks instead of 214.
-> * **Working battery percentage**, interpolated from a LiPo discharge curve with
->   smoothing, and charging detection that actually reflects the charge state.
-> * **Landscape throughout.** Every screen is 240×135, so the device is read
->   sideways from setup to the last frame and never rotates mid-session.
->
-> #### Bugs fixed along the way
->
-> * `M5.Axp.GetBatState()` is implemented upstream as `Read8bit(0x01) | 0x20` — a
->   bitwise OR that is always non-zero, so the charging icon was always on.
-> * Double-click was impossible to trigger: the single press fired after 100 ms
->   and closed the double-click window with it, so the second click had to land
->   inside 100 ms.
-> * Auto-sleep exempted only Timelapse mode, so a Remote sequence was disconnected
->   from the camera 60 s in — fatal for an unattended run.
-> * `startNow()` left the state machine inconsistent, either firing a second
->   unwanted shot or hanging in a shooting state that never completed.
-> * `case TIMELAPSE` fell through into the Preferences handler, so buttons in
->   Timelapse mode silently toggled preferences.
-> * The buzzer preference was saved from the LED variable and reverted on reboot.
-> * Screen positions were laid out against the wrong font metrics, so text
->   overlapped and ran off the panel.
->
-> #### Building
->
-> ```sh
-> pio run -e M5StickCPlus -t upload        # normal firmware
-> pio run -e M5StickCPlus-demo -t upload   # UI demo: no Bluetooth, takes no photos
-> ```
->
-> The demo environment skips BLE entirely so the interface can be reviewed without
-> a camera attached. It cannot take photographs.
->
-> Original documentation follows.
+## What changed for a night shoot
 
----
+Set a target of 300 frames, start the sequence, and the display shows progress such as `137 / 300` alongside the interval and time to the next shot. After the final shutter command the sequence stops. Rapid clicks accelerate large adjustments, and individual clicks still move one step.
 
+The adaptation also updates battery reporting and keeps the controls in landscape orientation. Tested with a Canon EOS M50 Mark I.
 
-This Bluetooth remote aims to replicate Canon's BR-E1 behavior while adding key features like fully programable time-lapses that most Canon cameras lack!
+## Build
 
-Besides I added a custom remote where you can change the timer, the number of shots taken and the interval between each shot. This feature is implemented in lower end cameras (as custom remote) but absent from the higher ends cameras (like R5, R6).
-
-<img src="https://github.com/combatistor/BR-M5-custom/blob/master/img/canon_remote.jpg" alt="canon custom remote" height="200"/>
-
-Fortunately, *M5Stack* proposes a nice little inexpensive development board that perfectly fits our needs, the [M5Stick-Cplus](https://m5stack.com/products/m5stickc-plus-esp32-pico-mini-iot-development-kit?variant=35275856609444).
-
-The BR-M5 has been primarily developed for the Canon M50 Mark I, which misses a descent timelapse mode that can do long exposures. The shutter speed option in M50's timelapse mode is indeed limited to 1/30s. Furthermore, the M50 doesn't have any shutter release port to plug classic intervalometers. No official Bluetooth, WiFi, or tethering tools currently offer time-lapse capabilities.
-
-I followed up the new custom remote on my canon EOS R6 and it works perfectly!  
-I added beeping sound and LED blinking to have an indication of the remaining time as it will not blink on the camera.
-
-<img src="https://github.com/combatistor/BR-M5-custom/blob/master/img/remote_shooting.jpg" alt="custom remote shooting" width="100"/>
-
-## Installation
-
-* Install [Visual Studio Code](https://code.visualstudio.com/download) and the [PlatformIO IDE](https://marketplace.visualstudio.com/items?itemName=platformio.platformio-ide) extension.
-* Clone this repository - ```git clone https://github.com/combatistor/BR-M5-custom``` -, open it as project in PlatformIO and upload - ```Ctrl+Alt+u``` - to a M5Stick-Cplus connected to your PC.
-
-## How-To-Use
-
-* Power on by pressing the left-side button and power off with a 6 seconds press on the same button.
-* For the first connection with your camera you have to power on the stick and press the center button to pair your Canon camera with the remote, the display should show *Pairing in progress*.
-* Once the camera and remote are paired, you don't need to follow the first connection step when turning the remote on, it should try to connect directly to the camera.
-* In the code, you can change which mode is first displayed to the user when the connection is done: Timelapse or Remote
-you can comment/uncomment the lines  
-```current_shooting_mode = Shooting_remote;```  
-```current_shooting_mode = Shooting_timelapse;```
-
-You can always change the mode by pressing 2 times rapidly on the right-side button, then pressing on the right-side button to select the mode and validate using the center button
-
-<img src="https://github.com/combatistor/BR-M5-custom/blob/master/img/remote_mode.jpg" alt="custom remote mode" width="100"/>
-
-### Timelapse mode
-* To change the interval, press the right-side button for half a second and use the same button to increase and the center button to decrease the timelapse interval. Once set, press the center button for half a second to validate.
-* Start and stop time-lapses using the center button.
-
-### Custom remote mode
-* To change the settings, press the right-side button for half a second and use the same button to increase and the center button to decrease the timelapse interval.  
-To change the other settings, press the right-side button for half a second again and it should change which setting you are modifying. Once set, press the center button for half a second to validate.  
-<img src="https://github.com/combatistor/BR-M5-custom/blob/master/img/remote_settings.jpg" alt="custom remote settings" width="100"/>
-* Start and/or stop the shooting using the center button.  
-<img src="https://github.com/combatistor/BR-M5-custom/blob/master/img/remote_ready.jpg" alt="custom remote ready" width="100"/>
-
-## To-do
-
-- [x] Fix connection reliability issues.
-- [x] Auto connection to camera when remote start-up.
-- [ ] Add battery level indication.
-- [ ] Enable/Disable beep sound.
-- [ ] Enable/Disable LED.
-
-Feel free to contribute!
+From the repository root, run `pio run -e M5StickCPlus` to build the firmware with PlatformIO. The `M5StickCPlus-demo` target lets you explore the interface without triggering a camera. [Build targets](platformio.ini) · [Firmware source](src/main.cpp) · [License](LICENSE.md)
